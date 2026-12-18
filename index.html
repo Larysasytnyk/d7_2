@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Симулятор MS Access: ROAD-INFO (Л.р. № 14)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-[#0f172a] text-slate-100 font-sans overflow-hidden">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const SUPPLIERS = [
+      { id: 1, name: "ТОВ «Асфальт-Буд»", region: "Сумська обл.", edrpou: "34561234" },
+      { id: 2, name: "ПрАТ «Граніт-Кар'єр»", region: "Київська обл.", edrpou: "22984511" },
+      { id: 3, name: "ТОВ «ДорТрансСервіс»", region: "Сумська обл.", edrpou: "41009876" }
+    ];
+
+    const MATERIALS = [
+      { id: 1, name: "Щебінь фр. 5-20", unit: "т", className: "Інертні" },
+      { id: 2, name: "Бітум БНД 60/90", unit: "т", className: "В’яжучі" },
+      { id: 3, name: "Пісок річковий", unit: "т", className: "Інертні" }
+    ];
+
+    const INITIAL_DELIVERIES = [
+      { id: 1, supId: 1, matId: 2, qty: 18.5, date: "2026-12-01" },
+      { id: 2, supId: 2, matId: 1, qty: 42.0, date: "2026-12-03" },
+      { id: 3, supId: 3, matId: 3, qty: 25.0, date: "2026-12-06" },
+      { id: 4, supId: 1, matId: 1, qty: 55.0, date: "2026-12-10" }
+    ];
+
+    function App() {
+      const [tab, setTab] = React.useState("tables");
+      const [toast, setToast] = React.useState(null);
+      const [isSidebarOpen, setIsSidebarOpen] = React.useState(true);
+
+      // Дані студента
+      const [studentName, setStudentName] = React.useState("");
+      const [studentGroup, setStudentGroup] = React.useState("");
+      const [isSendModalOpen, setIsSendModalOpen] = React.useState(false);
+
+      // Таблиці, фільтр та пошук
+      const [regionFilter, setRegionFilter] = React.useState("ALL");
+      const [searchText, setSearchText] = React.useState("");
+      const [minQtyFilter, setMinQtyFilter] = React.useState(0);
+      const [deliveries, setDeliveries] = React.useState(INITIAL_DELIVERIES);
+
+      // Форма (оформлення + додавання запису)
+      const [formTitle, setFormTitle] = React.useState("ROAD-INFO: Облік МТР");
+      const [formNote, setFormNote] = React.useState("");
+      const [supId, setSupId] = React.useState("");
+      const [matId, setMatId] = React.useState("");
+      const [qty, setQty] = React.useState("");
+      const [date, setDate] = React.useState("2026-12-18");
+
+      // Запити (3 сценарії з Л.р. 14)
+      const [queryMode, setQueryMode] = React.useState("simple"); // simple | big | sorted
+      const [sortDir, setSortDir] = React.useState("asc");
+
+      // Звіт (оформлення за вимогами Л.р. 14)
+      const [reportTitle, setReportTitle] = React.useState("ROAD-INFO: Звіт постачань");
+      const [reportNote, setReportNote] = React.useState("");
+      const [reportHeaderStyleOk, setReportHeaderStyleOk] = React.useState(true);
+
+      // Відмітки виконання
+      const [checks, setChecks] = React.useState({
+        filterDone: false,
+        formDone: false,
+        queryDone: false,
+        reportDone: false
+      });
+
+      const notify = (type, msg) => {
+        setToast({ type, msg });
+        setTimeout(() => setToast(null), 4000);
+      };
+
+      const supById = (id) => SUPPLIERS.find(s => s.id === Number(id));
+      const matById = (id) => MATERIALS.find(m => m.id === Number(id));
+
+      const effectiveStudentLabel = React.useMemo(() => {
+        const n = studentName.trim();
+        const g = studentGroup.trim();
+        if (n && g) return `${n}, ${g}`;
+        return n || g || "";
+      }, [studentName, studentGroup]);
+
+      const effectiveFormNote = formNote.trim() || effectiveStudentLabel;
+      const effectiveReportNote = reportNote.trim() || (effectiveStudentLabel ? `База даних студента: ${effectiveStudentLabel}` : "База даних студента…");
+
+      const filteredSuppliers = SUPPLIERS.filter(s => {
+        const regOk = regionFilter === "ALL" || s.region === regionFilter;
+        const q = searchText.trim().toLowerCase();
+        const searchOk = !q || s.name.toLowerCase().includes(q) || s.edrpou.includes(q);
+        return regOk && searchOk;
+      });
+
+      const filteredDeliveries = deliveries.filter(d => d.qty >= Number(minQtyFilter || 0));
+
+      const handleAddDelivery = (e) => {
+        e.preventDefault();
+        const numQty = Number(qty);
+        if (!supId || !matId || !date || isNaN(numQty) || numQty <= 0) {
+          notify("warn", "Заповніть постачальника, матеріал, дату та обсяг > 0.");
+          return;
+        }
+        const nextId = Math.max(0, ...deliveries.map(d => d.id)) + 1;
+        setDeliveries(prev => [...prev, { id: nextId, supId: Number(supId), matId: Number(matId), qty: numQty, date }]);
+        setSupId("");
+        setMatId("");
+        setQty("");
+        if (effectiveFormNote.length >= 3) {
+          setChecks(c => ({ ...c, formDone: true }));
+        }
+        notify("ok", `Запис #${nextId} збережено в tblDeliveries.`);
+      };
+
+      const queryRows = React.useMemo(() => {
+        let rows = deliveries.map(d => ({
+          id: d.id,
+          supplier: supById(d.supId)?.name || "—",
+          region: supById(d.supId)?.region || "—",
+          material: matById(d.matId)?.name || "—",
+          qty: d.qty,
+          date: d.date
+        }));
+        if (queryMode === "big") {
+          rows = rows.filter(r => r.qty >= 20 && r.region === "Сумська обл.");
+        }
+        if (queryMode === "sorted") {
+          rows = [...rows].sort((a, b) =>
+            sortDir === "asc" ? a.supplier.localeCompare(b.supplier, "uk") : b.supplier.localeCompare(a.supplier, "uk")
+          );
+        }
+        return rows;
+      }, [deliveries, queryMode, sortDir]);
+
+      const totalQty = deliveries.reduce((acc, d) => acc + d.qty, 0);
+
+      const evaluateChecks = () => {
+        const okFilter = regionFilter !== "ALL" && Number(minQtyFilter) >= 20;
+        const okForm = deliveries.length > INITIAL_DELIVERIES.length && effectiveFormNote.length >= 3 && formTitle.trim().length > 0;
+        const okQuery = queryMode === "big" || queryMode === "sorted";
+        const okReport = reportTitle.trim().length > 0 && effectiveReportNote.length > 0 && reportHeaderStyleOk;
+        return { filterDone: okFilter, formDone: okForm, queryDone: okQuery, reportDone: okReport };
+      };
+
+      const verifyLab = () => {
+        const next = evaluateChecks();
+        setChecks(next);
+        const score = Object.values(next).filter(Boolean).length;
+        notify(score === 4 ? "ok" : "warn", `Перевірка Л.р. № 14: виконано ${score} із 4 блоків.`);
+      };
+
+      const allDone = checks.filterDone && checks.formDone && checks.queryDone && checks.reportDone;
+
+      const submitResult = async (e) => {
+        e.preventDefault();
+        if (!studentName.trim()) {
+          notify("warn", "Вкажіть Прізвище та Ім’я студента.");
+          return;
+        }
+        try {
+          const res = await fetch("https://formspree.io/f/meaawkry", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({
+              student: studentName.trim(),
+              group: studentGroup.trim() || "не вказано",
+              project: "ROAD-INFO Л.р. № 14",
+              recordsCount: deliveries.length,
+              totalTons: totalQty.toFixed(1),
+              status: "PASSED_4_OF_4"
+            })
+          });
+          if (res.ok) {
+            notify("ok", `Звіт для ${studentName.trim()} надіслано викладачу.`);
+            setIsSendModalOpen(false);
+          } else {
+            notify("error", "Помилка відправки на Formspree.");
+          }
+        } catch {
+          notify("error", "Помилка мережі під час відправки.");
+        }
+      };
+
+      return (
+        <div className="flex h-screen bg-[#0f172a] text-slate-100 overflow-hidden">
+          {toast && (
+            <div className={`fixed bottom-5 left-5 z-50 px-4 py-3 rounded-lg text-xs font-semibold border shadow-xl ${
+              toast.type === "ok" ? "bg-emerald-950 border-emerald-500 text-emerald-200" : "bg-amber-950 border-amber-500 text-amber-200"
+            }`}>
+              {toast.msg}
+            </div>
+          )}
+
+          {/* ОСНОВНА РОБОЧА ОБЛАСТЬ */}
+          <main className="flex-1 overflow-y-auto p-5">
+            <div className="max-w-5xl mx-auto space-y-5">
+              <header className="bg-[#1b3635] border border-[#2b5351] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-bold text-emerald-300">MS Access: ROAD-INFO — Лабораторна робота № 14</h1>
+                  <p className="text-xs text-slate-300">Фільтрація та пошук · Форми · Запити · Звіти</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={verifyLab} className="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-lg text-xs font-semibold text-white">
+                    Перевірити Л.р. № 14
+                  </button>
+                  {allDone && (
+                    <button onClick={() => setIsSendModalOpen(true)} className="bg-amber-600 hover:bg-amber-500 px-4 py-2 rounded-lg text-xs font-semibold text-white">
+                      Надіслати звіт ✉️
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                    className="bg-[#264644] hover:bg-[#325b58] px-3 py-2 rounded-lg text-xs text-slate-200"
+                  >
+                    {isSidebarOpen ? "Сховати інструкцію 👁️‍🗨️" : "Показати інструкцію 📖"}
+                  </button>
+                </div>
+              </header>
+
+              {/* Дані студента */}
+              <div className="bg-[#162235] border border-[#273b59] rounded-xl p-3.5 flex flex-wrap gap-3 items-center text-xs">
+                <span className="text-slate-400 font-semibold">Студент:</span>
+                <input
+                  value={studentName}
+                  onChange={e => setStudentName(e.target.value)}
+                  placeholder="Прізвище та Ім’я"
+                  className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 w-60"
+                />
+                <input
+                  value={studentGroup}
+                  onChange={e => setStudentGroup(e.target.value)}
+                  placeholder="Група (напр. КН-21)"
+                  className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 w-44"
+                />
+                {effectiveStudentLabel && (
+                  <span className="text-emerald-300 font-medium">✓ {effectiveStudentLabel}</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                {[
+                  ["Фільтр і пошук", checks.filterDone],
+                  ["Форма + запис", checks.formDone],
+                  ["Запити (умова/сорт)", checks.queryDone],
+                  ["Звіт + оформлення", checks.reportDone]
+                ].map(([label, done]) => (
+                  <div key={label} className={`px-3 py-2 rounded-lg border flex items-center justify-between ${
+                    done ? "bg-emerald-950/50 border-emerald-600 text-emerald-200" : "bg-[#162235] border-[#273b59] text-slate-400"
+                  }`}>
+                    <span>{label}</span>
+                    <span>{done ? "✓" : "○"}</span>
+                  </div>
+                ))}
+              </div>
+
+              <nav className="flex flex-wrap gap-2">
+                {[
+                  ["tables", "1. Таблиці, фільтр і пошук"],
+                  ["form", "2. Форма введення"],
+                  ["queries", "3. Запити"],
+                  ["report", "4. Звіт"]
+                ].map(([id, text]) => (
+                  <button
+                    key={id}
+                    onClick={() => setTab(id)}
+                    className={`px-4 py-2 rounded-lg text-xs font-semibold border transition ${
+                      tab === id ? "bg-emerald-700 border-emerald-500 text-white" : "bg-[#162235] border-[#273b59] text-slate-300 hover:bg-[#1e2f48]"
+                    }`}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </nav>
+
+              {tab === "tables" && (
+                <section className="bg-[#131e2d] border border-[#23354d] rounded-xl p-5 space-y-5 text-xs">
+                  <div className="flex flex-wrap gap-3 items-end">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Фільтр постачальників (регіон)</label>
+                      <select value={regionFilter} onChange={e => setRegionFilter(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-3 py-2">
+                        <option value="ALL">Усі регіони</option>
+                        <option value="Сумська обл.">Сумська обл.</option>
+                        <option value="Київська обл.">Київська обл.</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Пошук (назва / ЄДРПОУ)</label>
+                      <input value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Граніт або 3456..." className="bg-slate-900 border border-slate-700 rounded px-3 py-2" />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Журнал: обсяг від (т)</label>
+                      <input type="number" value={minQtyFilter} onChange={e => setMinQtyFilter(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-3 py-2 w-28" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <h2 className="font-bold text-emerald-300 mb-2">tblSuppliers</h2>
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="bg-[#1b3635] text-emerald-200">
+                          <th className="p-2 border border-slate-700">Назва_Компанії</th>
+                          <th className="p-2 border border-slate-700">Регіон</th>
+                          <th className="p-2 border border-slate-700">ЄДРПОУ</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSuppliers.map(s => (
+                          <tr key={s.id} className="border-b border-slate-800">
+                            <td className="p-2">{s.name}</td>
+                            <td className="p-2">{s.region}</td>
+                            <td className="p-2 font-mono">{s.edrpou}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div>
+                    <h2 className="font-bold text-sky-300 mb-2">tblDeliveries (записів: {filteredDeliveries.length})</h2>
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="bg-[#242b3d] text-sky-200">
+                          <th className="p-2 border border-slate-700">ID</th>
+                          <th className="p-2 border border-slate-700">Постачальник</th>
+                          <th className="p-2 border border-slate-700">Матеріал</th>
+                          <th className="p-2 border border-slate-700">Обсяг (т)</th>
+                          <th className="p-2 border border-slate-700">Дата</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredDeliveries.map(d => (
+                          <tr key={d.id} className="border-b border-slate-800">
+                            <td className="p-2">{d.id}</td>
+                            <td className="p-2">{supById(d.supId)?.name}</td>
+                            <td className="p-2">{matById(d.matId)?.name}</td>
+                            <td className="p-2 font-mono text-amber-300">{d.qty.toFixed(1)}</td>
+                            <td className="p-2">{d.date}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {tab === "form" && (
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
+                  <div className="bg-[#131e2d] border border-[#23354d] rounded-xl p-5 space-y-3">
+                    <h2 className="font-bold text-emerald-300 text-sm">Конструктор форми (заголовок і примітка)</h2>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Заголовок форми</label>
+                      <input value={formTitle} onChange={e => setFormTitle(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded p-2" />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Примітка форми (якщо порожньо — підставиться ПІБ і група)</label>
+                      <input value={formNote} onChange={e => setFormNote(e.target.value)} placeholder={effectiveStudentLabel || "Іваненко Іван, КН-21"} className="w-full bg-slate-900 border border-slate-700 rounded p-2" />
+                    </div>
+                    <form onSubmit={handleAddDelivery} className="space-y-3 pt-2 border-t border-slate-800">
+                      <select value={supId} onChange={e => setSupId(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded p-2">
+                        <option value="">-- Постачальник --</option>
+                        {SUPPLIERS.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      </select>
+                      <select value={matId} onChange={e => setMatId(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded p-2">
+                        <option value="">-- Матеріал --</option>
+                        {MATERIALS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                      </select>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input type="number" step="0.1" value={qty} onChange={e => setQty(e.target.value)} placeholder="Обсяг (т)" className="bg-slate-900 border border-slate-700 rounded p-2" />
+                        <input type="date" value={date} onChange={e => setDate(e.target.value)} className="bg-slate-900 border border-slate-700 rounded p-2" />
+                      </div>
+                      <button type="submit" className="bg-emerald-700 hover:bg-emerald-600 px-4 py-2 rounded font-semibold">Зберегти запис</button>
+                    </form>
+                  </div>
+
+                  <div className="bg-[#162235] border border-[#273b59] rounded-xl p-5 space-y-3">
+                    <div className="border-b border-slate-700 pb-2 text-base font-bold text-cyan-300">{formTitle || "Без заголовка"}</div>
+                    <div className="text-slate-300">Поточних записів у журналі: <strong className="text-amber-300">{deliveries.length}</strong></div>
+                    <div className="pt-4 border-t border-slate-700 text-slate-300">Примітка: {effectiveFormNote || "не заповнено"}</div>
+                  </div>
+                </section>
+              )}
+
+              {tab === "queries" && (
+                <section className="bg-[#131e2d] border border-[#23354d] rounded-xl p-5 space-y-4 text-xs">
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <button onClick={() => setQueryMode("simple")} className={`px-3 py-1.5 rounded ${queryMode === "simple" ? "bg-sky-700" : "bg-slate-800"}`}>Простий запит</button>
+                    <button onClick={() => setQueryMode("big")} className={`px-3 py-1.5 rounded ${queryMode === "big" ? "bg-sky-700" : "bg-slate-800"}`}>Великі постачання (≥20 т, Сумська обл.)</button>
+                    <button onClick={() => setQueryMode("sorted")} className={`px-3 py-1.5 rounded ${queryMode === "sorted" ? "bg-sky-700" : "bg-slate-800"}`}>Сортування за компанією</button>
+                    {queryMode === "sorted" && (
+                      <button onClick={() => setSortDir(d => d === "asc" ? "desc" : "asc")} className="bg-slate-700 px-3 py-1.5 rounded">
+                        Напрям: {sortDir === "asc" ? "А→Я" : "Я→А"}
+                      </button>
+                    )}
+                  </div>
+
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="bg-[#1b3635] text-emerald-200">
+                        <th className="p-2 border border-slate-700">Постачальник</th>
+                        <th className="p-2 border border-slate-700">Регіон</th>
+                        <th className="p-2 border border-slate-700">Матеріал</th>
+                        <th className="p-2 border border-slate-700">Обсяг (т)</th>
+                        <th className="p-2 border border-slate-700">Дата</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {queryRows.map(r => (
+                        <tr key={r.id} className="border-b border-slate-800">
+                          <td className="p-2">{r.supplier}</td>
+                          <td className="p-2">{r.region}</td>
+                          <td className="p-2">{r.material}</td>
+                          <td className="p-2 font-mono text-amber-300">{r.qty.toFixed(1)}</td>
+                          <td className="p-2">{r.date}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              )}
+
+              {tab === "report" && (
+                <section className="space-y-4 text-xs">
+                  <div className="bg-[#131e2d] border border-[#23354d] rounded-xl p-4 flex flex-wrap gap-4 items-end">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Заголовок звіту</label>
+                      <input value={reportTitle} onChange={e => setReportTitle(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5" />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Примітка звіту</label>
+                      <input value={reportNote} onChange={e => setReportNote(e.target.value)} placeholder={effectiveReportNote} className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 w-72" />
+                    </div>
+                    <label className="flex items-center gap-2 pb-1.5">
+                      <input type="checkbox" checked={reportHeaderStyleOk} onChange={e => setReportHeaderStyleOk(e.target.checked)} />
+                      <span>Стиль: заголовок Arial 20 bold синій, текст 14 чорний</span>
+                    </label>
+                  </div>
+
+                  <div className="bg-white text-black rounded-xl p-6 shadow-xl" style={{ fontFamily: "Arial, sans-serif", fontSize: "14px" }}>
+                    <div style={{ fontSize: "20px", fontWeight: "bold", color: reportHeaderStyleOk ? "#1d4ed8" : "#000000" }} className="border-b-2 border-slate-800 pb-2 mb-4">
+                      {reportTitle}
+                    </div>
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="bg-slate-200">
+                          <th className="p-2 border border-slate-400">Постачальник</th>
+                          <th className="p-2 border border-slate-400">Матеріал</th>
+                          <th className="p-2 border border-slate-400">Обсяг (т)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deliveries.map(d => (
+                          <tr key={d.id}>
+                            <td className="p-2 border border-slate-300">{supById(d.supId)?.name}</td>
+                            <td className="p-2 border border-slate-300">{matById(d.matId)?.name}</td>
+                            <td className="p-2 border border-slate-300">{d.qty.toFixed(1)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div className="mt-4 font-bold">Разом: {totalQty.toFixed(1)} т</div>
+                    <div className="mt-4 pt-2 border-t border-slate-300 text-slate-700">{effectiveReportNote}</div>
+                  </div>
+                </section>
+              )}
+            </div>
+          </main>
+
+          {/* ПРАВА ПАНЕЛЬ: ІНСТРУКЦІЯ */}
+          {isSidebarOpen && (
+            <aside className="w-96 bg-[#162235] border-l border-[#273b59] flex flex-col h-full shadow-2xl overflow-y-auto p-5 text-xs">
+              <div className="flex justify-between items-center mb-4 border-b border-slate-800 pb-3">
+                <h2 className="font-bold text-emerald-400 text-sm">📖 Інструкція (Л.р. № 14)</h2>
+                <button
+                  onClick={() => setIsSidebarOpen(false)}
+                  className="text-slate-400 hover:text-slate-200 bg-[#242b3d] px-2 py-1 rounded"
+                >
+                  ✕ Закрити
+                </button>
+              </div>
+
+              <div className="space-y-3 text-slate-300 leading-relaxed">
+                <div className={`p-3 rounded border ${checks.filterDone ? "border-emerald-600 bg-emerald-950/30" : "border-slate-800 bg-[#0f172a]"}`}>
+                  <div className="font-bold text-emerald-300 mb-1">1. Таблиці, фільтр і пошук {checks.filterDone ? "✓" : ""}</div>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>Оберіть <strong>Сумська обл.</strong> або <strong>Київська обл.</strong> у фільтрі постачальників.</li>
+                    <li>Перевірте пошук за назвою або ЄДРПОУ.</li>
+                    <li>У журналі поставте обсяг від <strong>20</strong> т.</li>
+                  </ul>
+                </div>
+
+                <div className={`p-3 rounded border ${checks.formDone ? "border-emerald-600 bg-emerald-950/30" : "border-slate-800 bg-[#0f172a]"}`}>
+                  <div className="font-bold text-sky-300 mb-1">2. Форма введення {checks.formDone ? "✓" : ""}</div>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>Вкажіть угорі своє <strong>ПІБ і групу</strong> (або в примітці форми).</li>
+                    <li>Додайте <strong>1 новий запис</strong> у <code>tblDeliveries</code>.</li>
+                  </ul>
+                </div>
+
+                <div className={`p-3 rounded border ${checks.queryDone ? "border-emerald-600 bg-emerald-950/30" : "border-slate-800 bg-[#0f172a]"}`}>
+                  <div className="font-bold text-amber-300 mb-1">3. Запити {checks.queryDone ? "✓" : ""}</div>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>Увімкніть <strong>«Великі постачання»</strong> (≥20 т, Сумська обл.) або <strong>«Сортування за компанією»</strong>.</li>
+                  </ul>
+                </div>
+
+                <div className={`p-3 rounded border ${checks.reportDone ? "border-emerald-600 bg-emerald-950/30" : "border-slate-800 bg-[#0f172a]"}`}>
+                  <div className="font-bold text-purple-300 mb-1">4. Звіт {checks.reportDone ? "✓" : ""}</div>
+                  <ul className="list-disc list-inside space-y-1">
+                    <li>Перевірте заголовок, примітку зі студентом і стиль <strong>Arial 20 bold синій / 14 чорний</strong>.</li>
+                  </ul>
+                </div>
+              </div>
+            </aside>
+          )}
+
+          {/* МОДАЛКА ВІДПРАВКИ */}
+          {isSendModalOpen && (
+            <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4">
+              <form onSubmit={submitResult} className="bg-[#162235] border border-slate-700 rounded-xl max-w-sm w-full p-5 space-y-3 text-xs">
+                <h3 className="text-sm font-bold text-amber-400">✉️ Надіслати звіт викладачу</h3>
+                <input required value={studentName} onChange={e => setStudentName(e.target.value)} placeholder="Прізвище та Ім’я" className="w-full bg-slate-900 border border-slate-700 rounded p-2" />
+                <input value={studentGroup} onChange={e => setStudentGroup(e.target.value)} placeholder="Група" className="w-full bg-slate-900 border border-slate-700 rounded p-2" />
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setIsSendModalOpen(false)} className="bg-slate-800 px-3 py-1.5 rounded">Скасувати</button>
+                  <button type="submit" className="bg-amber-600 px-3 py-1.5 rounded font-semibold">Надіслати</button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
